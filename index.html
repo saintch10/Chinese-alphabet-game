@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>注音大冒險 V5 - 小學一年級</title>
+    
+    <!-- React & Babel -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #F0F9FF;
+            user-select: none;
+            overflow-x: hidden; /* 防止彩帶溢出 */
+        }
+
+        /* 動畫定義 */
+        .shake {
+            animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        
+        .pop-in {
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        @keyframes popIn {
+            0% { transform: scale(0); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        
+        .confetti {
+            position: fixed;
+            top: 0;
+            width: 10px;
+            height: 10px;
+            background-color: #f00;
+            animation: fall linear forwards;
+            z-index: 50;
+        }
+        @keyframes fall {
+            to { transform: translateY(100vh) rotate(720deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- 音效系統 ---
+        const useAudioSystem = () => {
+            const audioCtxRef = useRef(null);
+            const bgmOscillatorsRef = useRef([]);
+            const [isMuted, setIsMuted] = useState(false);
+
+            const initAudio = () => {
+                if (!audioCtxRef.current) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    audioCtxRef.current = new AudioContext();
+                }
+                if (audioCtxRef.current.state === 'suspended') {
+                    audioCtxRef.current.resume();
+                }
+            };
+
+            const playSound = (type) => {
+                if (isMuted || !audioCtxRef.current) return;
+                const ctx = audioCtxRef.current;
+                const osc = ctx.createOscillator();
+                const gainNode = ctx.createGain();
+                
+                osc.connect(gainNode);
+                gainNode.connect(ctx.destination);
+                const now = ctx.currentTime;
+
+                if (type === 'correct') {
+                    // 叮咚聲
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(523.25, now);
+                    osc.frequency.setValueAtTime(659.25, now + 0.1);
+                    gainNode.gain.setValueAtTime(0.1, now);
+                    gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+                    osc.start(now);
+                    osc.stop(now + 0.6);
+                    
+                    const osc2 = ctx.createOscillator();
+                    const gain2 = ctx.createGain();
+                    osc2.connect(gain2);
+                    gain2.connect(ctx.destination);
+                    osc2.type = 'sine';
+                    osc2.frequency.setValueAtTime(659.25, now + 0.15);
+                    gain2.gain.setValueAtTime(0.1, now + 0.15);
+                    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+                    osc2.start(now + 0.15);
+                    osc2.stop(now + 0.8);
+                } else if (type === 'wrong') {
+                    // 錯誤聲
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(150, now);
+                    osc.frequency.linearRampToValueAtTime(80, now + 0.3);
+                    gainNode.gain.setValueAtTime(0.1, now);
+                    gainNode.gain.linearRampToValueAtTime(0.001, now + 0.3);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                }
+            };
+
+            const toggleBGM = (shouldPlay) => {
+                if (!audioCtxRef.current) initAudio();
+                const ctx = audioCtxRef.current;
+                bgmOscillatorsRef.current.forEach(node => {
+                    try { node.stop(); node.disconnect(); } catch(e){}
+                });
+                bgmOscillatorsRef.current = [];
+
+                if (shouldPlay && !isMuted) {
+                    const notes = [261.63, 329.63, 392.00, 329.63]; 
+                    const duration = 0.5;
+                    
+                    const playLoop = (startTime) => {
+                        for (let i = 0; i < 16; i++) {
+                            const osc = ctx.createOscillator();
+                            const gain = ctx.createGain();
+                            osc.connect(gain);
+                            gain.connect(ctx.destination);
+                            osc.type = 'triangle';
+                            const noteIndex = i % 4;
+                            osc.frequency.value = notes[noteIndex];
+                            const noteStart = startTime + i * duration;
+                            gain.gain.setValueAtTime(0.015, noteStart); 
+                            gain.gain.exponentialRampToValueAtTime(0.001, noteStart + duration - 0.05);
+                            osc.start(noteStart);
+                            osc.stop(noteStart + duration);
+                            bgmOscillatorsRef.current.push(osc);
+                        }
+                        const nextLoopTime = startTime + 16 * duration;
+                        const timeoutId = setTimeout(() => {
+                            if (bgmOscillatorsRef.current.length > 0) playLoop(nextLoopTime); 
+                        }, (16 * duration * 1000) - 200);
+                        bgmOscillatorsRef.current.timer = timeoutId;
+                    };
+                    playLoop(ctx.currentTime + 0.1);
+                } else {
+                    if (bgmOscillatorsRef.current.timer) clearTimeout(bgmOscillatorsRef.current.timer);
+                }
+            };
+
+            useEffect(() => {
+                toggleBGM(!isMuted);
+                return () => {
+                    if (bgmOscillatorsRef.current.timer) clearTimeout(bgmOscillatorsRef.current.timer);
+                    bgmOscillatorsRef.current.forEach(o => { try{o.stop()}catch(e){} });
+                };
+            }, [isMuted]);
+
+            return { initAudio, playSound, isMuted, setIsMuted };
+        };
+
+        // --- 注音顯示元件 (V5 核心修正：分離本體與聲調，並增加字距) ---
+        
+        // 解析單個注音字串
+        const parseZhuyin = (str) => {
+            let tone = '';
+            let body = str;
+            let type = '1'; // 1(一聲), 2(ˊ), 3(ˇ), 4(ˋ), 5(˙)
+
+            if (str.startsWith('˙')) {
+                type = '5';
+                tone = '˙';
+                body = str.substring(1);
+            } else if (str.endsWith('ˊ')) {
+                type = '2';
+                tone = 'ˊ';
+                body = str.slice(0, -1);
+            } else if (str.endsWith('ˇ')) {
+                type = '3';
+                tone = 'ˇ';
+                body = str.slice(0, -1);
+            } else if (str.endsWith('ˋ')) {
+                type = '4';
+                tone = 'ˋ';
+                body = str.slice(0, -1);
+            }
+
+            return { body, tone, type };
+        };
+
+        // 單個注音方塊元件
+        const ZhuyinSyllable = ({ raw }) => {
+            const { body, tone, type } = parseZhuyin(raw);
+            
+            return (
+                <div className="inline-flex flex-col items-center justify-center relative py-1">
+                    {/* 輕聲：顯示在頂部 */}
+                    {type === '5' && (
+                        <div className="text-xl font-bold absolute -top-1 left-1/2 transform -translate-x-1/2 text-gray-700">˙</div>
+                    )}
+                    
+                    {/* 注音本體：垂直排列 */}
+                    <div className={`flex flex-col items-center leading-none ${type === '5' ? 'pt-3' : ''}`}>
+                        {body.split('').map((char, i) => (
+                            <span key={i} className="text-2xl font-bold text-gray-800 my-[1px]">{char}</span>
+                        ))}
+                    </div>
+
+                    {/* 聲調(二三四聲)：顯示在右側中間，調整位置避免重疊 */}
+                    {['2', '3', '4'].includes(type) && (
+                        <div className="absolute -right-5 top-1/2 transform -translate-y-1/2 text-2xl font-bold text-gray-700">
+                            {tone}
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // 完整注音詞彙顯示元件
+        const ZhuyinWord = ({ text }) => {
+            const syllables = text.split(' ');
+            return (
+                // 關鍵修正：gap-6 提供足夠的字間距
+                <div className="flex flex-row items-center justify-center gap-6 px-2">
+                    {syllables.map((s, i) => (
+                        <ZhuyinSyllable key={i} raw={s} />
+                    ))}
+                </div>
+            );
+        };
+
+        // --- 100題 題庫資料 ---
+        const fullQuestionsData = [
+            // 人物與稱謂
+            { text: "爸爸", emoji: "👨", answer: "ㄅㄚˋ ˙ㄅㄚ", options: ["ㄅㄚˋ ˙ㄅㄚ", "ㄆㄚˋ ˙ㄆㄚ", "ㄇㄚ ˙ㄇㄚ"] },
+            { text: "媽媽", emoji: "👩", answer: "ㄇㄚ ˙ㄇㄚ", options: ["ㄇㄚ ˙ㄇㄚ", "ㄋㄚ ˙ㄋㄚ", "ㄅㄚ ˙ㄅㄚ"] },
+            { text: "哥哥", emoji: "👦", answer: "ㄍㄜ ˙ㄍㄜ", options: ["ㄍㄜ ˙ㄍㄜ", "ㄎㄜ ˙ㄎㄜ", "ㄐㄧㄝˇ ˙ㄐㄧㄝ"] },
+            { text: "姊姊", emoji: "👧", answer: "ㄐㄧㄝˇ ˙ㄐㄧㄝ", options: ["ㄐㄧㄝˇ ˙ㄐㄧㄝ", "ㄇㄟˋ ˙ㄇㄟ", "ㄒㄧㄝˇ ˙ㄒㄧㄝ"] },
+            { text: "弟弟", emoji: "👶", answer: "ㄉㄧˋ ˙ㄉㄧ", options: ["ㄉㄧˋ ˙ㄉㄧ", "ㄊㄧˋ ˙ㄊㄧ", "ㄍㄜ ˙ㄍㄜ"] },
+            { text: "妹妹", emoji: "👧", answer: "ㄇㄟˋ ˙ㄇㄟ", options: ["ㄇㄟˋ ˙ㄇㄟ", "ㄐㄧㄝˇ ˙ㄐㄧㄝ", "ㄋㄟˋ ˙ㄋㄟ"] },
+            { text: "爺爺", emoji: "👴", answer: "ㄧㄝˊ ˙ㄧㄝ", options: ["ㄧㄝˊ ˙ㄧㄝ", "ㄅㄚˋ ˙ㄅㄚ", "ㄧㄝˇ ˙ㄧㄝ"] },
+            { text: "奶奶", emoji: "👵", answer: "ㄋㄞˇ ˙ㄋㄞ", options: ["ㄋㄞˇ ˙ㄋㄞ", "ㄇㄚ ˙ㄇㄚ", "ㄌㄞˇ ˙ㄌㄞ"] },
+            { text: "老師", emoji: "👩‍🏫", answer: "ㄌㄠˇ ㄕ", options: ["ㄌㄠˇ ㄕ", "ㄌㄠˇ ㄙ", "ㄋㄠˇ ㄕ"] },
+            { text: "同學", emoji: "🎒", answer: "ㄊㄨㄥˊ ㄒㄩㄝˊ", options: ["ㄊㄨㄥˊ ㄒㄩㄝˊ", "ㄉㄨㄥˊ ㄒㄩㄝˊ", "ㄊㄨㄥˊ ㄒㄩㄝˋ"] },
+            
+            // 自然與天氣
+            { text: "太陽", emoji: "☀️", answer: "ㄊㄞˋ ㄧㄤˊ", options: ["ㄊㄞˋ ㄧㄤˊ", "ㄉㄞˋ ㄧㄤˊ", "ㄊㄞˋ ㄩㄝˋ"] },
+            { text: "月亮", emoji: "🌙", answer: "ㄩㄝˋ ㄌㄧㄤˋ", options: ["ㄩㄝˋ ㄌㄧㄤˋ", "ㄩㄝˋ ㄌㄤˋ", "ㄧㄝˋ ㄌㄧㄤˋ"] },
+            { text: "星星", emoji: "⭐", answer: "ㄒㄧㄥ ㄒㄧㄥ", options: ["ㄒㄧㄥ ㄒㄧㄥ", "ㄒㄧㄣ ㄒㄧㄣ", "ㄐㄧㄥ ㄐㄧㄥ"] },
+            { text: "雲朵", emoji: "☁️", answer: "ㄩㄣˊ ㄉㄨㄛˇ", options: ["ㄩㄣˊ ㄉㄨㄛˇ", "ㄩㄣˊ ㄉㄡˇ", "ㄩㄥˊ ㄉㄨㄛˇ"] },
+            { text: "下雨", emoji: "🌧️", answer: "ㄒㄧㄚˋ ㄩˇ", options: ["ㄒㄧㄚˋ ㄩˇ", "ㄒㄧㄚˋ ㄧˇ", "ㄕㄚˋ ㄩˇ"] },
+            { text: "彩虹", emoji: "🌈", answer: "ㄘㄞˇ ㄏㄨㄥˊ", options: ["ㄘㄞˇ ㄏㄨㄥˊ", "ㄘㄞˇ ㄏㄨㄥ", "ㄔㄞˇ ㄏㄨㄥˊ"] },
+            { text: "花朵", emoji: "🌸", answer: "ㄏㄨㄚ ㄉㄨㄛˇ", options: ["ㄏㄨㄚ ㄉㄨㄛˇ", "ㄏㄚ ㄉㄨㄛˇ", "ㄍㄨㄚ ㄉㄨㄛˇ"] },
+            { text: "大樹", emoji: "🌳", answer: "ㄉㄚˋ ㄕㄨˋ", options: ["ㄉㄚˋ ㄕㄨˋ", "ㄉㄚˋ ㄙㄨˋ", "ㄊㄚˋ ㄕㄨˋ"] },
+            { text: "小草", emoji: "🌱", answer: "ㄒㄧㄠˇ ㄘㄠˇ", options: ["ㄒㄧㄠˇ ㄘㄠˇ", "ㄒㄧㄠˇ ㄔㄠˇ", "ㄕㄠˇ ㄘㄠˇ"] },
+            { text: "泥土", emoji: "🟤", answer: "ㄋㄧˊ ㄊㄨˇ", options: ["ㄋㄧˊ ㄊㄨˇ", "ㄇㄧˊ ㄊㄨˇ", "ㄋㄧˊ ㄉㄨˇ"] },
+
+            // 動物
+            { text: "貓咪", emoji: "🐱", answer: "ㄇㄠ ㄇㄧ", options: ["ㄇㄠ ㄇㄧ", "ㄋㄠ ㄇㄧ", "ㄇㄧㄠ ㄇㄧ"] },
+            { text: "小狗", emoji: "🐶", answer: "ㄒㄧㄠˇ ㄍㄡˇ", options: ["ㄒㄧㄠˇ ㄍㄡˇ", "ㄒㄧㄠˇ ㄍㄡ", "ㄒㄧㄠˇ ㄡˇ"] },
+            { text: "大象", emoji: "🐘", answer: "ㄉㄚˋ ㄒㄧㄤˋ", options: ["ㄉㄚˋ ㄒㄧㄤˋ", "ㄉㄚˋ ㄕㄤˋ", "ㄊㄚˋ ㄒㄧㄤˋ"] },
+            { text: "獅子", emoji: "🦁", answer: "ㄕ ˙ㄗ", options: ["ㄕ ˙ㄗ", "ㄙ ˙ㄗ", "ㄕ ˙ㄓ"] },
+            { text: "老虎", emoji: "🐯", answer: "ㄌㄠˇ ㄏㄨˇ", options: ["ㄌㄠˇ ㄏㄨˇ", "ㄋㄠˇ ㄏㄨˇ", "ㄌㄠˇ ㄈㄨˇ"] },
+            { text: "兔子", emoji: "🐰", answer: "ㄊㄨˋ ˙ㄗ", options: ["ㄊㄨˋ ˙ㄗ", "ㄉㄨˋ ˙ㄗ", "ㄊㄨˋ ˙ㄓ"] },
+            { text: "烏龜", emoji: "🐢", answer: "ㄨ ㄍㄨㄟ", options: ["ㄨ ㄍㄨㄟ", "ㄨ ㄍㄨㄟˋ", "ㄏㄨ ㄍㄨㄟ"] },
+            { text: "小魚", emoji: "🐟", answer: "ㄒㄧㄠˇ ㄩˊ", options: ["ㄒㄧㄠˇ ㄩˊ", "ㄒㄧㄠˇ ㄧˊ", "ㄕㄠˇ ㄩˊ"] },
+            { text: "小鳥", emoji: "🐦", answer: "ㄒㄧㄠˇ ㄋㄧㄠˇ", options: ["ㄒㄧㄠˇ ㄋㄧㄠˇ", "ㄒㄧㄠˇ ㄌㄧㄠˇ", "ㄒㄧㄠ ㄋㄧㄠˇ"] },
+            { text: "蝴蝶", emoji: "🦋", answer: "ㄏㄨˊ ㄉㄧㄝˊ", options: ["ㄏㄨˊ ㄉㄧㄝˊ", "ㄏㄨˊ ㄉㄧㄝ", "ㄈㄨˊ ㄉㄧㄝˊ"] },
+            { text: "青蛙", emoji: "🐸", answer: "ㄑㄧㄥ ㄨㄚ", options: ["ㄑㄧㄥ ㄨㄚ", "ㄑㄧㄣ ㄨㄚ", "ㄐㄧㄥ ㄨㄚ"] },
+            { text: "猴子", emoji: "🐵", answer: "ㄏㄡˊ ˙ㄗ", options: ["ㄏㄡˊ ˙ㄗ", "ㄡˊ ˙ㄗ", "ㄏㄡˊ ˙ㄓ"] },
+            { text: "熊貓", emoji: "🐼", answer: "ㄒㄩㄥˊ ㄇㄠ", options: ["ㄒㄩㄥˊ ㄇㄠ", "ㄒㄩㄥ ㄇㄠ", "ㄒㄩㄣˊ ㄇㄠ"] },
+            { text: "長頸鹿", emoji: "🦒", answer: "ㄔㄤˊ ㄐㄧㄥˇ ㄌㄨˋ", options: ["ㄔㄤˊ ㄐㄧㄥˇ ㄌㄨˋ", "ㄔㄤˊ ㄐㄧㄥˇ ㄋㄨˋ", "ㄗㄤˊ ㄐㄧㄥˇ ㄌㄨˋ"] },
+            { text: "企鵝", emoji: "🐧", answer: "ㄑㄧˋ ㄜˊ", options: ["ㄑㄧˋ ㄜˊ", "ㄐㄧˋ ㄜˊ", "ㄑㄧˋ ㄜ"] },
+
+            // 食物
+            { text: "蘋果", emoji: "🍎", answer: "ㄆㄧㄥˊ ㄍㄨㄛˇ", options: ["ㄆㄧㄥˊ ㄍㄨㄛˇ", "ㄅㄧㄥˊ ㄍㄨㄛˇ", "ㄆㄧㄣˊ ㄍㄨㄛˇ"] },
+            { text: "香蕉", emoji: "🍌", answer: "ㄒㄧㄤ ㄐㄧㄠ", options: ["ㄒㄧㄤ ㄐㄧㄠ", "ㄒㄧㄤ ㄐㄧㄠˇ", "ㄕㄤ ㄐㄧㄠ"] },
+            { text: "西瓜", emoji: "🍉", answer: "ㄒㄧ ㄍㄨㄚ", options: ["ㄒㄧ ㄍㄨㄚ", "ㄒㄧ ㄏㄨㄚ", "ㄐㄧ ㄍㄨㄚ"] },
+            { text: "草莓", emoji: "🍓", answer: "ㄘㄠˇ ㄇㄟˊ", options: ["ㄘㄠˇ ㄇㄟˊ", "ㄔㄠˇ ㄇㄟˊ", "ㄘㄠˇ ㄇㄟ"] },
+            { text: "葡萄", emoji: "🍇", answer: "ㄆㄨˊ ㄊㄠˊ", options: ["ㄆㄨˊ ㄊㄠˊ", "ㄅㄨˊ ㄊㄠˊ", "ㄆㄨˊ ㄉㄠˊ"] },
+            { text: "橘子", emoji: "🍊", answer: "ㄐㄩˊ ˙ㄗ", options: ["ㄐㄩˊ ˙ㄗ", "ㄐㄩˊ ˙ㄓ", "ㄑㄩˊ ˙ㄗ"] },
+            { text: "麵包", emoji: "🍞", answer: "ㄇㄧㄢˋ ㄅㄠ", options: ["ㄇㄧㄢˋ ㄅㄠ", "ㄇㄧㄢˋ ㄆㄠ", "ㄋㄧㄢˋ ㄅㄠ"] },
+            { text: "牛奶", emoji: "🥛", answer: "ㄋㄧㄡˊ ㄋㄞˇ", options: ["ㄋㄧㄡˊ ㄋㄞˇ", "ㄌㄧㄡˊ ㄋㄞˇ", "ㄋㄧㄡˊ ㄌㄞˇ"] },
+            { text: "雞蛋", emoji: "🥚", answer: "ㄐㄧ ㄉㄢˋ", options: ["ㄐㄧ ㄉㄢˋ", "ㄑㄧ ㄉㄢˋ", "ㄐㄧ ㄉㄢ"] },
+            { text: "糖果", emoji: "🍬", answer: "ㄊㄤˊ ㄍㄨㄛˇ", options: ["ㄊㄤˊ ㄍㄨㄛˇ", "ㄊㄤˊ ㄍㄨㄛ", "ㄉㄤˊ ㄍㄨㄛˇ"] },
+            { text: "蛋糕", emoji: "🍰", answer: "ㄉㄢˋ ㄍㄠ", options: ["ㄉㄢˋ ㄍㄠ", "ㄉㄢˋ ㄎㄠ", "ㄊㄢˋ ㄍㄠ"] },
+            { text: "冰淇淋", emoji: "🍦", answer: "ㄅㄧㄥ ㄑㄧˊ ㄌㄧㄣˊ", options: ["ㄅㄧㄥ ㄑㄧˊ ㄌㄧㄣˊ", "ㄆㄧㄥ ㄑㄧˊ ㄌㄧㄣˊ", "ㄅㄧㄣ ㄑㄧˊ ㄌㄧㄣˊ"] },
+            { text: "漢堡", emoji: "🍔", answer: "ㄏㄢˋ ㄅㄠˇ", options: ["ㄏㄢˋ ㄅㄠˇ", "ㄏㄢˋ ㄅㄠ", "ㄏㄤˋ ㄅㄠˇ"] },
+            { text: "吃飯", emoji: "🍚", answer: "ㄔ ㄈㄢˋ", options: ["ㄔ ㄈㄢˋ", "ㄘ ㄈㄢˋ", "ㄔ ㄏㄢˋ"] },
+            { text: "喝水", emoji: "🥤", answer: "ㄏㄜ ㄕㄨㄟˇ", options: ["ㄏㄜ ㄕㄨㄟˇ", "ㄏㄜ ㄙㄨㄟˇ", "ㄎㄜ ㄕㄨㄟˇ"] },
+
+            // 生活用品與玩具
+            { text: "鉛筆", emoji: "✏️", answer: "ㄑㄧㄢ ㄅㄧˇ", options: ["ㄑㄧㄢ ㄅㄧˇ", "ㄐㄧㄢ ㄅㄧˇ", "ㄑㄧㄢ ㄆㄧˇ"] },
+            { text: "橡皮擦", emoji: "🧼", answer: "ㄒㄧㄤˋ ㄆㄧˊ ㄘㄚ", options: ["ㄒㄧㄤˋ ㄆㄧˊ ㄘㄚ", "ㄒㄧㄤˋ ㄅㄧˊ ㄘㄚ", "ㄒㄧㄤˋ ㄆㄧˊ ㄔㄚ"] },
+            { text: "書包", emoji: "🎒", answer: "ㄕㄨ ㄅㄠ", options: ["ㄕㄨ ㄅㄠ", "ㄙㄨ ㄅㄠ", "ㄕㄨ ㄆㄠ"] },
+            { text: "課本", emoji: "📕", answer: "ㄎㄜˋ ㄅㄣˇ", options: ["ㄎㄜˋ ㄅㄣˇ", "ㄎㄜˋ ㄅㄥˇ", "ㄍㄜˋ ㄅㄣˇ"] },
+            { text: "尺", emoji: "📏", answer: "ㄔˇ", options: ["ㄔˇ", "ㄘˇ", "ㄔ"] },
+            { text: "剪刀", emoji: "✂️", answer: "ㄐㄧㄢˇ ㄉㄠ", options: ["ㄐㄧㄢˇ ㄉㄠ", "ㄐㄧㄢˇ ㄊㄠ", "ㄑㄧㄢˇ ㄉㄠ"] },
+            { text: "玩具", emoji: "🧸", answer: "ㄨㄢˊ ㄐㄩˋ", options: ["ㄨㄢˊ ㄐㄩˋ", "ㄨㄢˊ ㄑㄩˋ", "ㄨㄢˇ ㄐㄩˋ"] },
+            { text: "車子", emoji: "🚗", answer: "ㄔㄜ ˙ㄗ", options: ["ㄔㄜ ˙ㄗ", "ㄘㄜ ˙ㄗ", "ㄔㄜ ˙ㄓ"] },
+            { text: "時鐘", emoji: "⏰", answer: "ㄕˊ ㄓㄨㄥ", options: ["ㄕˊ ㄓㄨㄥ", "ㄙˊ ㄓㄨㄥ", "ㄕˊ ㄗㄨㄥ"] },
+            { text: "電話", emoji: "☎️", answer: "ㄉㄧㄢˋ ㄏㄨㄚˋ", options: ["ㄉㄧㄢˋ ㄏㄨㄚˋ", "ㄉㄧㄢˋ ㄈㄨㄚˋ", "ㄊㄧㄢˋ ㄏㄨㄚˋ"] },
+            { text: "電視", emoji: "📺", answer: "ㄉㄧㄢˋ ㄕˋ", options: ["ㄉㄧㄢˋ ㄕˋ", "ㄉㄧㄢˋ ㄙˋ", "ㄊㄧㄢˋ ㄕˋ"] },
+            { text: "桌子", emoji: "🪑", answer: "ㄓㄨㄛ ˙ㄗ", options: ["ㄓㄨㄛ ˙ㄗ", "ㄗㄨㄛ ˙ㄗ", "ㄓㄨㄛ ˙ㄓ"] },
+            { text: "雨傘", emoji: "☂️", answer: "ㄩˇ ㄙㄢˇ", options: ["ㄩˇ ㄙㄢˇ", "ㄩˇ ㄕㄢˇ", "ㄧˇ ㄙㄢˇ"] },
+            { text: "氣球", emoji: "🎈", answer: "ㄑㄧˋ ㄑㄧㄡˊ", options: ["ㄑㄧˋ ㄑㄧㄡˊ", "ㄐㄧˋ ㄑㄧㄡˊ", "ㄑㄧˋ ㄐㄧㄡˊ"] },
+            { text: "飛機", emoji: "✈️", answer: "ㄈㄟ ㄐㄧ", options: ["ㄈㄟ ㄐㄧ", "ㄏㄨㄟ ㄐㄧ", "ㄈㄟ ㄑㄧ"] },
+
+            // 身體部位
+            { text: "眼睛", emoji: "👁️", answer: "ㄧㄢˇ ㄐㄧㄥ", options: ["ㄧㄢˇ ㄐㄧㄥ", "ㄧㄢˇ ㄐㄧㄣ", "ㄧㄢˇ ㄑㄧㄥ"] },
+            { text: "耳朵", emoji: "👂", answer: "ㄦˇ ˙ㄉㄨㄛ", options: ["ㄦˇ ˙ㄉㄨㄛ", "ㄦˇ ㄉㄡˇ", "ㄜˇ ˙ㄉㄨㄛ"] },
+            { text: "嘴巴", emoji: "👄", answer: "ㄗㄨㄟˇ ˙ㄅㄚ", options: ["ㄗㄨㄟˇ ˙ㄅㄚ", "ㄓㄨㄟˇ ˙ㄅㄚ", "ㄘㄨㄟˇ ˙ㄅㄚ"] },
+            { text: "鼻子", emoji: "👃", answer: "ㄅㄧˊ ˙ㄗ", options: ["ㄅㄧˊ ˙ㄗ", "ㄆㄧˊ ˙ㄗ", "ㄅㄧˊ ˙ㄓ"] },
+            { text: "手", emoji: "✋", answer: "ㄕㄡˇ", options: ["ㄕㄡˇ", "ㄙㄡˇ", "ㄕㄡ"] },
+            { text: "腳", emoji: "🦶", answer: "ㄐㄧㄠˇ", options: ["ㄐㄧㄠˇ", "ㄐㄧㄠ", "ㄑㄧㄠˇ"] },
+            { text: "頭髮", emoji: "💇", answer: "ㄊㄡˊ ㄈㄚˇ", options: ["ㄊㄡˊ ㄈㄚˇ", "ㄊㄡˊ ㄏㄨㄚˇ", "ㄉㄡˊ ㄈㄚˇ"] },
+            { text: "肚子", emoji: "🤰", answer: "ㄉㄨˋ ˙ㄗ", options: ["ㄉㄨˋ ˙ㄗ", "ㄊㄨˋ ˙ㄗ", "ㄉㄨˋ ˙ㄓ"] },
+            { text: "牙齒", emoji: "🦷", answer: "ㄧㄚˊ ㄔˇ", options: ["ㄧㄚˊ ㄔˇ", "ㄧㄚˊ ㄘˇ", "ㄧㄚ ㄔˇ"] },
+            { text: "臉", emoji: "🙂", answer: "ㄌㄧㄢˇ", options: ["ㄌㄧㄢˇ", "ㄋㄧㄢˇ", "ㄌㄧㄢ"] },
+
+            // 動作與其他
+            { text: "睡覺", emoji: "😴", answer: "ㄕㄨㄟˋ ㄐㄧㄠˋ", options: ["ㄕㄨㄟˋ ㄐㄧㄠˋ", "ㄙㄨㄟˋ ㄐㄧㄠˋ", "ㄕㄨㄟˋ ㄐㄧㄠ"] },
+            { text: "走路", emoji: "🚶", answer: "ㄗㄡˇ ㄌㄨˋ", options: ["ㄗㄡˇ ㄌㄨˋ", "ㄓㄡˇ ㄌㄨˋ", "ㄗㄡˇ ㄋㄨˋ"] },
+            { text: "跑步", emoji: "🏃", answer: "ㄆㄠˇ ㄅㄨˋ", options: ["ㄆㄠˇ ㄅㄨˋ", "ㄅㄠˇ ㄅㄨˋ", "ㄆㄠˇ ㄆㄨˋ"] },
+            { text: "跳舞", emoji: "💃", answer: "ㄊㄧㄠˋ ㄨˇ", options: ["ㄊㄧㄠˋ ㄨˇ", "ㄉㄧㄠˋ ㄨˇ", "ㄊㄧㄠˋ ㄨ"] },
+            { text: "唱歌", emoji: "🎤", answer: "ㄔㄤˋ ㄍㄜ", options: ["ㄔㄤˋ ㄍㄜ", "ㄘㄤˋ ㄍㄜ", "ㄔㄤˋ ㄎㄜ"] },
+            { text: "畫畫", emoji: "🎨", answer: "ㄏㄨㄚˋ ㄏㄨㄚˋ", options: ["ㄏㄨㄚˋ ㄏㄨㄚˋ", "ㄏㄨㄚˋ ㄏㄨㄚ", "ㄈㄨㄚˋ ㄏㄨㄚˋ"] },
+            { text: "看書", emoji: "📖", answer: "ㄎㄢˋ ㄕㄨ", options: ["ㄎㄢˋ ㄕㄨ", "ㄎㄢˋ ㄙㄨ", "ㄍㄢˋ ㄕㄨ"] },
+            { text: "洗手", emoji: "🧼", answer: "ㄒㄧˇ ㄕㄡˇ", options: ["ㄒㄧˇ ㄕㄡˇ", "ㄒㄧˇ ㄙㄡˇ", "ㄒㄧ ㄕㄡˇ"] },
+            { text: "你好", emoji: "👋", answer: "ㄋㄧˇ ㄏㄠˇ", options: ["ㄋㄧˇ ㄏㄠˇ", "ㄌㄧˇ ㄏㄠˇ", "ㄋㄧˇ ㄏㄠ"] },
+            { text: "謝謝", emoji: "🙏", answer: "ㄒㄧㄝˋ ˙ㄒㄧㄝ", options: ["ㄒㄧㄝˋ ˙ㄒㄧㄝ", "ㄒㄧㄝ ˙ㄒㄧㄝ", "ㄒㄧㄝˋ ㄒㄧㄝˋ"] },
+            { text: "再見", emoji: "👋", answer: "ㄗㄞˋ ㄐㄧㄢˋ", options: ["ㄗㄞˋ ㄐㄧㄢˋ", "ㄓㄞˋ ㄐㄧㄢˋ", "ㄗㄞˋ ㄑㄧㄢˋ"] },
+            { text: "紅色", emoji: "🟥", answer: "ㄏㄨㄥˊ ㄙㄜˋ", options: ["ㄏㄨㄥˊ ㄙㄜˋ", "ㄏㄨㄥˊ ㄕㄜˋ", "ㄏㄨㄥ ㄙㄜˋ"] },
+            { text: "藍色", emoji: "🟦", answer: "ㄌㄢˊ ㄙㄜˋ", options: ["ㄌㄢˊ ㄙㄜˋ", "ㄋㄢˊ ㄙㄜˋ", "ㄌㄢˊ ㄕㄜˋ"] },
+            { text: "大", emoji: "🐘", answer: "ㄉㄚˋ", options: ["ㄉㄚˋ", "ㄊㄚˋ", "ㄉㄚ"] },
+            { text: "小", emoji: "🐜", answer: "ㄒㄧㄠˇ", options: ["ㄒㄧㄠˇ", "ㄕㄠˇ", "ㄒㄧㄠ"] },
+        ];
+
+        function App() {
+            const [gameState, setGameState] = useState('start'); // start, playing, end
+            const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
+            const [score, setScore] = useState(0);
+            const [questions, setQuestions] = useState([]);
+            const [feedback, setFeedback] = useState(null); // null, correct, wrong
+            const [shuffledOptions, setShuffledOptions] = useState([]);
+            
+            const { initAudio, playSound, isMuted, setIsMuted } = useAudioSystem();
+
+            // 洗牌函數
+            const shuffleArray = (array) => {
+                const newArray = [...array];
+                for (let i = newArray.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+                }
+                return newArray;
+            };
+
+            const startGame = () => {
+                initAudio(); 
+                const shuffledQs = shuffleArray([...fullQuestionsData]).slice(0, 10);
+                setQuestions(shuffledQs);
+                setCurrentQuestionIdx(0);
+                setScore(0);
+                setGameState('playing');
+                setFeedback(null);
+                setShuffledOptions(shuffleArray(shuffledQs[0].options));
+            };
+
+            useEffect(() => {
+                if (gameState === 'playing' && questions[currentQuestionIdx]) {
+                    setShuffledOptions(shuffleArray(questions[currentQuestionIdx].options));
+                }
+            }, [currentQuestionIdx, questions, gameState]);
+
+            const handleAnswer = (selectedOption) => {
+                if (feedback !== null) return; 
+
+                const currentQ = questions[currentQuestionIdx];
+                if (selectedOption === currentQ.answer) {
+                    setFeedback('correct');
+                    setScore(prev => prev + 10);
+                    playSound('correct');
+                } else {
+                    setFeedback('wrong');
+                    playSound('wrong');
+                }
+
+                setTimeout(() => {
+                    if (currentQuestionIdx < questions.length - 1) {
+                        setCurrentQuestionIdx(prev => prev + 1);
+                        setFeedback(null);
+                    } else {
+                        setGameState('end');
+                    }
+                }, 1500);
+            };
+
+            const renderConfetti = () => {
+                const colors = ['#FFD700', '#FF69B4', '#00BFFF', '#32CD32'];
+                return Array.from({ length: 20 }).map((_, i) => (
+                    <div
+                        key={i}
+                        className="confetti"
+                        style={{
+                            left: `${Math.random() * 100}vw`,
+                            backgroundColor: colors[Math.floor(Math.random() * colors.length)],
+                            animationDuration: `${Math.random() * 2 + 2}s`,
+                            animationDelay: `${Math.random() * 2}s`
+                        }}
+                    />
+                ));
+            };
+
+            const MusicToggle = () => (
+                <button 
+                    onClick={() => setIsMuted(!isMuted)}
+                    className="absolute top-4 right-4 bg-white/80 p-2 rounded-full shadow-md text-xl z-20 hover:bg-white transition"
+                    title={isMuted ? "開啟音樂" : "靜音"}
+                >
+                    {isMuted ? "🔇" : "🔊"}
+                </button>
+            );
+
+            if (gameState === 'start') {
+                return (
+                    <div className="game-container min-h-screen flex flex-col items-center justify-center bg-gradient-to-b from-blue-200 to-purple-200 p-4 relative">
+                        <MusicToggle />
+                        <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-md w-full border-4 border-yellow-400 pop-in">
+                            <div className="text-6xl mb-4">🏫</div>
+                            <h1 className="text-4xl font-bold text-gray-800 mb-2">注音大冒險</h1>
+                            <p className="text-xl text-gray-600 mb-8">小學一年級挑戰賽 (100題隨機)</p>
+                            <button onClick={startGame} className="w-full bg-yellow-400 hover:bg-yellow-300 text-yellow-900 font-bold py-4 px-8 rounded-full text-2xl shadow-lg transform transition hover:scale-105">
+                                開始遊戲
+                            </button>
+                            <p className="mt-4 text-sm text-gray-400">請開啟音效以獲得最佳體驗</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (gameState === 'end') {
+                let message = "", stars = "";
+                if (score === 100) { message = "太厲害了！全部答對！"; stars = "⭐⭐⭐⭐⭐"; }
+                else if (score >= 80) { message = "很棒喔！繼續加油！"; stars = "⭐⭐⭐⭐"; }
+                else if (score >= 60) { message = "不錯喔，再練習一下！"; stars = "⭐⭐⭐"; }
+                else { message = "沒關係，我們再玩一次！"; stars = "⭐⭐"; }
+
+                return (
+                    <div className="game-container min-h-screen flex flex-col items-center justify-center bg-gradient-to-b from-green-200 to-blue-200 p-4 overflow-hidden relative">
+                        <MusicToggle />
+                        {score >= 80 && renderConfetti()}
+                        <div className="bg-white p-8 rounded-3xl shadow-xl text-center max-w-md w-full border-4 border-green-400 pop-in relative z-10">
+                            <div className="text-6xl mb-4">{score === 100 ? '🏆' : '🎯'}</div>
+                            <h2 className="text-3xl font-bold text-gray-800 mb-2">遊戲結束</h2>
+                            <div className="text-5xl font-bold text-blue-600 mb-4">{score} 分</div>
+                            <div className="text-3xl mb-4">{stars}</div>
+                            <p className="text-xl text-gray-600 mb-8">{message}</p>
+                            <button onClick={startGame} className="w-full bg-green-500 hover:bg-green-400 text-white font-bold py-4 px-8 rounded-full text-2xl shadow-lg transform transition hover:scale-105">
+                                再玩一次
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            const currentQ = questions[currentQuestionIdx];
+
+            return (
+                <div className="game-container min-h-screen flex flex-col items-center bg-blue-50 relative">
+                    <MusicToggle />
+                    <div className="w-full bg-white shadow-sm p-4 flex justify-between items-center mb-6">
+                        <div className="text-xl font-bold text-gray-600">第 {currentQuestionIdx + 1} / {questions.length} 題</div>
+                        <div className="text-xl font-bold text-orange-500">分數: {score}</div>
+                    </div>
+
+                    <div className="w-full max-w-2xl px-4 flex-1 flex flex-col justify-center items-center">
+                        <div className="bg-white rounded-3xl shadow-lg p-6 mb-8 text-center border-b-8 border-blue-200 w-full">
+                            <div className="text-6xl mb-4 animate-bounce">{currentQ.emoji}</div>
+                            <h2 className="text-6xl font-bold text-gray-800 mb-2">{currentQ.text}</h2>
+                        </div>
+
+                        <div className="flex justify-center gap-4 w-full h-80"> 
+                            {shuffledOptions.map((option, idx) => {
+                                let btnClass = "flex-1 h-full rounded-2xl shadow-md transition-all transform hover:scale-105 border-4 flex items-center justify-center ";
+                                if (feedback === 'correct' && option === currentQ.answer) btnClass += "bg-green-100 border-green-500 text-green-700";
+                                else if (feedback === 'wrong' && option !== currentQ.answer) btnClass += "bg-gray-100 border-gray-200 text-gray-300";
+                                else if (feedback === 'wrong' && option === currentQ.answer) btnClass += "bg-green-100 border-green-500 text-green-700";
+                                else btnClass += "bg-white border-blue-100 text-blue-600 hover:bg-blue-50 hover:border-blue-300";
+
+                                return (
+                                    <button key={idx} onClick={() => handleAnswer(option)} className={btnClass} disabled={feedback !== null}>
+                                        <ZhuyinWord text={option} />
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {feedback && (
+                            <div className={`fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none z-50 pop-in`}>
+                                {feedback === 'correct' ? (
+                                    <div className="bg-white p-8 rounded-full shadow-2xl border-4 border-green-500"><span className="text-8xl">⭕</span></div>
+                                ) : (
+                                    <div className="bg-white p-8 rounded-full shadow-2xl border-4 border-red-500 shake"><span className="text-8xl">❌</span></div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                    <div className="h-8"></div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
